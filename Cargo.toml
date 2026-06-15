@@ -1,0 +1,17 @@
+[package]
+name = "lru-kv-db"
+version = "0.1.0"
+edition = "2024"
+description = "A tiny Redis-like in-memory key-value database with TTL, LRU eviction, snapshots, TCP server, and CLI client."
+license = "MIT"
+repository = "https://github.com/1v4mp1r3/lru-kv-db"
+keywords = ["rust", "database", "key-value", "lru", "snapshot"]
+categories = ["command-line-utilities", "database-implementations"]
+
+[dependencies]
+clap = { version = "4.5.51", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+
+[dev-dependencies]
+tempfile = "3.23.0"
