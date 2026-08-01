@@ -58,11 +58,11 @@ struct Entry {
     expires_at_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct SnapshotItem {
-    key: String,
-    value: String,
-    expires_at_ms: Option<u64>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedEntry {
+    pub key: String,
+    pub value: String,
+    pub expires_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,7 +71,7 @@ struct Snapshot {
     version: u8,
     created_at_ms: u64,
     capacity: usize,
-    items: Vec<SnapshotItem>,
+    items: Vec<PersistedEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,9 +99,16 @@ impl KvStore {
     }
 
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>, ttl: Option<Duration>) {
-        let key = key.into();
-        let expires_at_ms = ttl.map(deadline_from_now);
+        self.set_with_expiry_ms(key, value, ttl.map(deadline_from_now));
+    }
 
+    pub fn set_with_expiry_ms(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+        expires_at_ms: Option<u64>,
+    ) {
+        let key = key.into();
         self.entries.insert(
             key.clone(),
             Entry {
@@ -168,21 +175,49 @@ impl KvStore {
         }
     }
 
-    pub fn save_snapshot(&mut self, path: impl AsRef<Path>) -> Result<usize, StoreError> {
+    pub fn dump_live_entries(&mut self) -> Vec<PersistedEntry> {
         self.purge_expired();
 
-        let items = self
-            .lru
+        self.lru
             .iter()
             .filter_map(|key| {
-                self.entries.get(key).map(|entry| SnapshotItem {
+                self.entries.get(key).map(|entry| PersistedEntry {
                     key: key.clone(),
                     value: entry.value.clone(),
                     expires_at_ms: entry.expires_at_ms,
                 })
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
 
+    pub fn restore_entry(&mut self, entry: PersistedEntry) -> bool {
+        if entry
+            .expires_at_ms
+            .map(|deadline| deadline <= now_millis())
+            .unwrap_or(false)
+        {
+            self.expired_removed += 1;
+            return false;
+        }
+
+        self.set_with_expiry_ms(entry.key, entry.value, entry.expires_at_ms);
+        true
+    }
+
+    pub fn replace_with_entries(&mut self, entries: Vec<PersistedEntry>) -> usize {
+        self.entries.clear();
+        self.lru.clear();
+        self.expired_removed = 0;
+
+        for entry in entries {
+            self.restore_entry(entry);
+        }
+
+        self.entries.len()
+    }
+
+    pub fn save_snapshot(&mut self, path: impl AsRef<Path>) -> Result<usize, StoreError> {
+        let items = self.dump_live_entries();
         let snapshot = Snapshot {
             format: SNAPSHOT_FORMAT.to_string(),
             version: SNAPSHOT_VERSION,
@@ -208,33 +243,7 @@ impl KvStore {
             .or(Some(snapshot.capacity))
             .filter(|capacity| *capacity > 0)
             .unwrap_or(1);
-        self.entries.clear();
-        self.lru.clear();
-        self.expired_removed = 0;
-
-        let now = now_millis();
-        for item in snapshot.items {
-            if item
-                .expires_at_ms
-                .map(|deadline| deadline <= now)
-                .unwrap_or(false)
-            {
-                self.expired_removed += 1;
-                continue;
-            }
-
-            self.entries.insert(
-                item.key.clone(),
-                Entry {
-                    value: item.value,
-                    expires_at_ms: item.expires_at_ms,
-                },
-            );
-            self.touch(&item.key);
-        }
-
-        self.evict_to_capacity();
-        Ok(self.entries.len())
+        Ok(self.replace_with_entries(snapshot.items))
     }
 
     fn touch(&mut self, key: &str) {
@@ -298,6 +307,10 @@ fn is_expired(entry: &Entry, now: u64) -> bool {
 fn deadline_from_now(ttl: Duration) -> u64 {
     let ttl_ms = ttl.as_millis().min(u64::MAX as u128) as u64;
     now_millis().saturating_add(ttl_ms)
+}
+
+pub fn deadline_from_ttl(ttl: Duration) -> u64 {
+    deadline_from_now(ttl)
 }
 
 fn now_millis() -> u64 {

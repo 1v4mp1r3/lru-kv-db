@@ -31,6 +31,10 @@ enum Commands {
         /// Load a snapshot before accepting client connections.
         #[arg(long)]
         load: Option<PathBuf>,
+
+        /// Replay and append write-ahead log records at this path.
+        #[arg(long)]
+        wal: Option<PathBuf>,
     },
 
     /// Send one command, or open an interactive prompt when no command is provided.
@@ -64,7 +68,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             addr,
             capacity,
             load,
-        } => server::run(&addr, capacity, load)?,
+            wal,
+        } => server::run(&addr, capacity, load, wal)?,
         Commands::Client { addr, command } => run_client(&addr, command)?,
         Commands::Bench { items, capacity } => run_bench(items, capacity),
     }

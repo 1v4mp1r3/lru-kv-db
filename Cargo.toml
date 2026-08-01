@@ -1,6 +1,6 @@
 [package]
 name = "lru-kv-db"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A tiny Redis-like in-memory key-value database with TTL, LRU eviction, snapshots, TCP server, and CLI client."
 license = "MIT"
